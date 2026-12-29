@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from os import environ
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urljoin
@@ -14,24 +13,29 @@ if TYPE_CHECKING:
 PROJECT_URL = environ["PROJECT_URL"]
 BASE_URL = PROJECT_URL if PROJECT_URL.endswith("/") else f"{PROJECT_URL}/"
 
-# ISO 3166-2 codes from website/src/travel-map.js that exist in
-# jsvectormap's built-in world map. Note: MT (Malta) and SG (Singapore) are
-# configured in travel-map.js but are absent from jsvectormap's world.js paths.
-VISITED_COUNTRY_CODES = (
-    "US",
-    "CY",
-    "ES",
-    "FR",
-    "GB",
-    "GR",
-    "IT",
-    "NO",
-    "PT",
-    "TR",
-    "CN",
-    "AU",
+# Visited countries from website/src/travel-data.js; all 14 exist as polygons
+# in world-atlas/countries-50m.json.
+VISITED_COUNTRY_NAMES = (
+    "United States of America",
+    "Cyprus",
+    "Spain",
+    "France",
+    "United Kingdom",
+    "Greece",
+    "Italy",
+    "Malta",
+    "Norway",
+    "Portugal",
+    "Turkey",
+    "China",
+    "Singapore",
+    "Australia",
 )
-UNVISITED_COUNTRY_CODES = ("DE", "BR", "JP", "CA")
+UNVISITED_COUNTRY_NAMES = ("Germany", "Brazil", "Japan", "Canada")
+
+AUSTRALIA_COORDS = (133.7751, -25.2744)
+BRAZIL_COORDS = (-51.9253, -14.235)
+GERMANY_COORDS = (10.4515, 51.1657)
 
 # Browser notices emitted because security policies are intentionally duplicated
 # as <meta http-equiv="..."> tags in website/index.html for static hosting.
@@ -48,21 +52,78 @@ EXPECTED_SECURITY_META_EXACT = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 
-SCALE_PATTERN = re.compile(r"scale\(([^)]+)\)")
+
+def _load_page(page: Page, query: str = "") -> None:
+    """Navigate to BASE_URL with optional query string and wait for map stage."""
+    page.goto(f"{BASE_URL}{query}", wait_until="networkidle")
+    expect(page.locator(".map-stage")).to_be_visible()
 
 
-def _parse_scale(transform: str | None) -> float:
-    """Extract the numeric scale factor from an SVG transform attribute."""
-    assert transform is not None, "Expected SVG transform attribute to be set"
-    match = SCALE_PATTERN.search(transform)
-    assert match is not None, f"Could not find scale() in transform: {transform!r}"
-    return float(match.group(1))
+def _load_2d_map(page: Page) -> None:
+    """Load the 2D Apache ECharts map view and wait for initialization."""
+    _load_page(page, "?view=2d")
+    expect(page.locator("#map-2d canvas")).to_be_visible()
+    page.wait_for_function(
+        "() => Boolean(document.querySelector('#map-2d')?.__echartsInstance)"
+    )
 
 
-def _load_map(page: Page) -> None:
-    """Navigate to PROJECT_URL and wait for the jsVectorMap SVG to render."""
-    page.goto(PROJECT_URL, wait_until="networkidle")
-    expect(page.locator("#map svg")).to_be_visible()
+def _sample_2d_pixel(page: Page, coords: tuple[float, float]) -> list[int]:
+    """Return RGBA pixel values on the 2D ECharts canvas for [lng, lat]."""
+    return page.evaluate(
+        """([lng, lat]) => {
+            const container = document.querySelector('#map-2d');
+            const chart = container?.__echartsInstance;
+            const canvas = container?.querySelector('canvas');
+            if (!chart || !canvas) {
+                throw new Error('ECharts canvas not ready');
+            }
+            const point = chart.convertToPixel('geo', [lng, lat]);
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+                throw new Error('2D context unavailable');
+            }
+            const px = Math.round(point[0] * scaleX);
+            const py = Math.round(point[1] * scaleY);
+            return Array.from(ctx.getImageData(px, py, 1, 1).data);
+        }""",
+        list(coords),
+    )
+
+
+def _geo_to_viewport(page: Page, coords: tuple[float, float]) -> tuple[float, float]:
+    """Convert [lng, lat] on the 2D map into viewport (x, y) coordinates."""
+    pos: dict[str, float] = page.evaluate(
+        """([lng, lat]) => {
+            const container = document.querySelector('#map-2d');
+            const chart = container?.__echartsInstance;
+            const canvas = container?.querySelector('canvas');
+            if (!chart || !canvas) {
+                throw new Error('ECharts canvas not ready');
+            }
+            const [cx, cy] = chart.convertToPixel('geo', [lng, lat]);
+            const rect = canvas.getBoundingClientRect();
+            return { x: rect.left + cx, y: rect.top + cy };
+        }""",
+        list(coords),
+    )
+    return (pos["x"], pos["y"])
+
+
+def _get_2d_zoom(page: Page) -> float:
+    """Return the current geo zoom factor of the 2D ECharts map."""
+    return float(
+        page.evaluate(
+            """() => {
+                const chart = document.querySelector('#map-2d')?.__echartsInstance;
+                const opt = chart?.getOption();
+                return opt?.geo?.[0]?.zoom ?? 1;
+            }"""
+        )
+    )
 
 
 def test_website_title(page: Page) -> None:
@@ -74,18 +135,22 @@ def test_website_title(page: Page) -> None:
 
 
 def test_page_heading(page: Page) -> None:
-    """Test that the page renders a single visible main heading."""
+    """Test that the page renders a single main heading and visited summary."""
     # Act
-    _load_map(page)
+    _load_page(page)
     heading = page.locator("h1")
+    summary = page.locator("#travel-summary")
+
     # Assert
     expect(heading).to_have_count(1)
     expect(heading).to_be_visible()
     expect(heading).to_have_text("Places I have travelled to")
+    expect(summary).to_be_visible()
+    expect(summary).to_have_text("14 countries & territories visited")
 
 
 def test_no_page_or_network_errors(page: Page) -> None:
-    """Test that loading the page causes no unexpected errors or failed requests."""
+    """Test that loading and switching views causes no unexpected errors."""
     # Arrange
     page_errors: list[str] = []
     failed_responses: list[tuple[int, str]] = []
@@ -107,8 +172,12 @@ def test_no_page_or_network_errors(page: Page) -> None:
     page.on("response", on_response)
     page.on("console", on_console)
 
-    # Act
-    _load_map(page)
+    # Act - load default 3D view, switch to 2D, and switch back to 3D
+    _load_page(page)
+    page.locator("#btn-view-2d").click()
+    expect(page.locator("#map-2d canvas")).to_be_visible()
+    page.locator("#btn-view-3d").click()
+    expect(page.locator("#map-3d")).to_be_visible()
 
     # Assert
     assert page_errors == [], f"Uncaught page errors: {page_errors}"
@@ -116,121 +185,180 @@ def test_no_page_or_network_errors(page: Page) -> None:
     assert console_errors == [], f"Unexpected console errors: {console_errors}"
 
 
-def test_map_renders_svg_and_controls(page: Page) -> None:
-    """Test that the map container, SVG regions, and zoom buttons render."""
+def test_view_selector_switches_between_3d_and_2d(page: Page) -> None:
+    """Test switching between 3D Globe and 2D Map tabs updates UI and URL."""
+    # Act - initial default view is 3D Globe
+    _load_page(page)
+    btn_3d = page.locator("#btn-view-3d")
+    btn_2d = page.locator("#btn-view-2d")
+    panel_3d = page.locator("#map-3d")
+    panel_2d = page.locator("#map-2d")
+    hint = page.locator("#map-hint")
+
+    # Assert - 3D view active
+    expect(btn_3d).to_have_attribute("aria-selected", "true")
+    expect(btn_2d).to_have_attribute("aria-selected", "false")
+    expect(panel_3d).to_be_visible()
+    expect(panel_2d).to_be_hidden()
+    expect(panel_3d.locator("canvas, .map-fallback").first).to_be_visible()
+    expect(hint).to_contain_text("Drag to rotate")
+
+    # Act - switch to 2D Map
+    btn_2d.click()
+    canvas_2d = panel_2d.locator("canvas")
+    expect(canvas_2d).to_be_visible()
+    canvas_box = canvas_2d.bounding_box()
+
+    # Assert - 2D view active
+    assert "view=2d" in page.url
+    expect(btn_2d).to_have_attribute("aria-selected", "true")
+    expect(btn_3d).to_have_attribute("aria-selected", "false")
+    expect(panel_2d).to_be_visible()
+    expect(panel_3d).to_be_hidden()
+    assert canvas_box is not None
+    assert canvas_box["width"] > 0
+    assert canvas_box["height"] > 0
+    expect(hint).to_contain_text("Scroll to zoom")
+
+    # Act - switch back to 3D Globe
+    btn_3d.click()
+
+    # Assert - 3D view active again
+    assert "view=3d" in page.url
+    expect(btn_3d).to_have_attribute("aria-selected", "true")
+    expect(btn_2d).to_have_attribute("aria-selected", "false")
+    expect(panel_3d).to_be_visible()
+    expect(panel_2d).to_be_hidden()
+
+
+def test_query_param_loads_2d_view_directly(page: Page) -> None:
+    """Test that ?view=2d opens the Apache ECharts 2D map directly."""
     # Act
-    _load_map(page)
-    map_container = page.locator("#map")
-    box = map_container.bounding_box()
-    region_count = page.locator("#map svg path.jvm-region[data-code]").count()
+    _load_2d_map(page)
 
     # Assert
-    expect(map_container).to_be_visible()
-    assert box is not None
-    assert box["width"] > 0
-    assert box["height"] > 0
-    assert region_count > 100
-    expect(page.locator(".jvm-zoom-btn.jvm-zoomin")).to_be_visible()
-    expect(page.locator(".jvm-zoom-btn.jvm-zoomout")).to_be_visible()
+    expect(page.locator("#btn-view-2d")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#btn-view-3d")).to_have_attribute("aria-selected", "false")
+    expect(page.locator("#map-2d")).to_be_visible()
+    expect(page.locator("#map-3d")).to_be_hidden()
 
 
 def test_visited_countries_are_selected(page: Page) -> None:
-    """Test that all rendered visited countries are highlighted in green."""
+    """Test that all rendered visited countries are marked and painted green."""
     # Act
-    _load_map(page)
+    _load_2d_map(page)
+    series_values: dict[str, int] = page.evaluate(
+        """() => {
+            const chart = document.querySelector('#map-2d')?.__echartsInstance;
+            const data = chart?.getOption()?.series?.[0]?.data ?? [];
+            return Object.fromEntries(data.map((item) => [item.name, item.value]));
+        }"""
+    )
+    red, green, blue, alpha = _sample_2d_pixel(page, AUSTRALIA_COORDS)
 
-    # Assert
-    for code in VISITED_COUNTRY_CODES:
-        region = page.locator(f'#map svg path.jvm-region[data-code="{code}"]')
-        expect(region).to_have_count(1)
-        expect(region).to_have_attribute("fill", "green")
-        computed_fill = region.evaluate("el => getComputedStyle(el).fill")
-        assert computed_fill == "rgb(0, 128, 0)", (
-            f"Expected green fill for {code}, got {computed_fill}"
+    # Assert - dataset values
+    for country in VISITED_COUNTRY_NAMES:
+        assert series_values.get(country) == 1, (
+            f"Expected {country!r} to be marked visited (1), "
+            f"got {series_values.get(country)!r}"
         )
+
+    # Assert - rendered pixel inside Australia is visibly green
+    assert alpha == 255
+    assert green > red, f"Expected green > red for Australia, got {(red, green, blue)}"
+    assert green > blue, (
+        f"Expected green > blue for Australia, got {(red, green, blue)}"
+    )
 
 
 def test_unvisited_countries_are_not_selected(page: Page) -> None:
     """Test that representative unvisited countries are not highlighted green."""
     # Act
-    _load_map(page)
+    _load_2d_map(page)
+    series_values: dict[str, int] = page.evaluate(
+        """() => {
+            const chart = document.querySelector('#map-2d')?.__echartsInstance;
+            const data = chart?.getOption()?.series?.[0]?.data ?? [];
+            return Object.fromEntries(data.map((item) => [item.name, item.value]));
+        }"""
+    )
+    red, green, blue, alpha = _sample_2d_pixel(page, BRAZIL_COORDS)
 
-    # Assert
-    for code in UNVISITED_COUNTRY_CODES:
-        region = page.locator(f'#map svg path.jvm-region[data-code="{code}"]')
-        expect(region).to_have_count(1)
-        assert region.get_attribute("fill") != "green"
+    # Assert - dataset values
+    for country in UNVISITED_COUNTRY_NAMES:
+        assert series_values.get(country) == 0, (
+            f"Expected {country!r} to be marked unvisited (0), "
+            f"got {series_values.get(country)!r}"
+        )
 
-
-def test_selected_country_hover_style(page: Page) -> None:
-    """Test that hovering a visited country changes its fill to gray."""
-    # Arrange
-    _load_map(page)
-    region = page.locator('#map svg path.jvm-region[data-code="AU"]')
-
-    # Act
-    region.hover()
-
-    # Assert
-    expect(region).to_have_attribute("fill", "gray")
+    # Assert - rendered pixel inside Brazil is not vibrant green
+    assert alpha == 255
+    assert green <= red + 25, (
+        f"Expected Brazil not to be highlighted green, got {(red, green, blue)}"
+    )
 
 
 def test_country_hover_shows_and_hides_tooltip(page: Page) -> None:
-    """Test that hovering a country shows its tooltip and leaving hides it."""
+    """Test that hovering countries shows accurate tooltips and leaving hides them."""
     # Arrange
-    _load_map(page)
-    region = page.locator('#map svg path.jvm-region[data-code="AU"]')
-    tooltip = page.locator(".jvm-tooltip")
+    _load_2d_map(page)
+    au_x, au_y = _geo_to_viewport(page, AUSTRALIA_COORDS)
+    de_x, de_y = _geo_to_viewport(page, GERMANY_COORDS)
+    au_tooltip = page.locator("#map-2d").get_by_text("Australia")
+    de_tooltip = page.locator("#map-2d").get_by_text("Germany")
 
-    # Act & Assert - show on hover
-    region.hover()
-    expect(tooltip).to_be_visible()
-    expect(tooltip).to_contain_text("Australia")
+    # Act & Assert - visited country tooltip
+    page.mouse.move(au_x, au_y)
+    expect(au_tooltip).to_be_visible()
+    expect(page.locator("#map-2d")).to_contain_text("Visited")
 
-    # Act & Assert - hide when pointer leaves
+    # Act & Assert - unvisited country tooltip
+    page.mouse.move(de_x, de_y)
+    expect(de_tooltip).to_be_visible()
+    expect(page.locator("#map-2d")).to_contain_text("Not visited")
+
+    # Act & Assert - hide tooltip when leaving map
     page.mouse.move(0, 0)
-    expect(tooltip).to_be_hidden()
+    expect(de_tooltip).to_be_hidden()
 
 
-def test_zoom_controls_change_map_scale(page: Page) -> None:
-    """Test that zoom-in and zoom-out buttons update the SVG group scale."""
+def test_2d_map_zoom_interaction(page: Page) -> None:
+    """Test that scrolling over the 2D map zooms in and back out."""
     # Arrange
-    _load_map(page)
-    regions_group = page.locator("#map svg g#jvm-regions-group")
-    initial_scale = _parse_scale(regions_group.get_attribute("transform"))
+    _load_2d_map(page)
+    canvas = page.locator("#map-2d canvas")
+    box = canvas.bounding_box()
+    assert box is not None
+    initial_zoom = _get_2d_zoom(page)
 
-    # Act - zoom in and wait for jsVectorMap animation to settle (~1.5x)
-    page.locator(".jvm-zoom-btn.jvm-zoomin").click()
+    # Act - zoom in with wheel
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.wheel(0, -300)
     page.wait_for_function(
-        """(minScale) => {
-            const g = document.querySelector('#map svg g#jvm-regions-group');
-            const t = g ? (g.getAttribute('transform') || '') : '';
-            const m = t.match(/scale\\(([^)]+)\\)/);
-            return Boolean(m && parseFloat(m[1]) >= minScale);
+        """(minZoom) => {
+            const chart = document.querySelector('#map-2d')?.__echartsInstance;
+            return (chart?.getOption()?.geo?.[0]?.zoom ?? 0) > minZoom;
         }""",
-        arg=initial_scale * 1.45,
+        arg=initial_zoom,
     )
-    zoomed_in_scale = _parse_scale(regions_group.get_attribute("transform"))
+    zoomed_in = _get_2d_zoom(page)
 
     # Assert - zoomed in
-    assert zoomed_in_scale > initial_scale
+    assert zoomed_in > initial_zoom
 
-    # Act - zoom out and wait for scale to return close to initial_scale
-    page.locator(".jvm-zoom-btn.jvm-zoomout").click()
+    # Act - zoom back out with wheel
+    page.mouse.wheel(0, 300)
     page.wait_for_function(
-        """(targetScale) => {
-            const g = document.querySelector('#map svg g#jvm-regions-group');
-            const t = g ? (g.getAttribute('transform') || '') : '';
-            const m = t.match(/scale\\(([^)]+)\\)/);
-            return Boolean(m && Math.abs(parseFloat(m[1]) - targetScale) < 0.01);
+        """(maxZoom) => {
+            const chart = document.querySelector('#map-2d')?.__echartsInstance;
+            return (chart?.getOption()?.geo?.[0]?.zoom ?? Infinity) < maxZoom;
         }""",
-        arg=initial_scale,
+        arg=zoomed_in,
     )
-    zoomed_out_scale = _parse_scale(regions_group.get_attribute("transform"))
+    zoomed_out = _get_2d_zoom(page)
 
     # Assert - zoomed back out
-    assert zoomed_out_scale < zoomed_in_scale
-    assert zoomed_out_scale == pytest.approx(initial_scale, rel=1e-2)
+    assert zoomed_out < zoomed_in
 
 
 def test_security_meta_tags_present(page: Page) -> None:
@@ -296,7 +424,7 @@ def test_clickjacking_protection_blocks_embedding(page: Page) -> None:
     if blocked_by_headers:
         child_frames = [frame for frame in page.frames if frame != page.main_frame]
         for frame in child_frames:
-            assert frame.locator("#map svg").count() == 0
+            assert frame.locator(".map-stage canvas").count() == 0
     else:
         page.wait_for_url(
             lambda url: url.rstrip("/") == BASE_URL.rstrip("/"),
@@ -338,29 +466,38 @@ def test_static_assets_accessible(
     ],
 )
 def test_responsive_viewports(page: Page, width: int, height: int) -> None:
-    """Test that heading and map render visibly on desktop and mobile viewports."""
+    """Test that header, view selector, and map render on desktop and mobile."""
     # Arrange
     page.set_viewport_size({"width": width, "height": height})
 
     # Act
-    _load_map(page)
+    _load_page(page)
     heading_box = page.locator("h1").bounding_box()
-    svg_box = page.locator("#map svg").bounding_box()
+    selector_box = page.locator(".view-selector").bounding_box()
+    stage_box = page.locator(".map-stage").bounding_box()
+
+    page.locator("#btn-view-2d").click()
+    canvas_2d = page.locator("#map-2d canvas")
+    expect(canvas_2d).to_be_visible()
+    canvas_box = canvas_2d.bounding_box()
 
     # Assert
-    assert heading_box is not None
-    assert heading_box["width"] > 0
-    assert heading_box["height"] > 0
-    assert svg_box is not None
-    assert svg_box["width"] > 0
-    assert svg_box["height"] > 0
+    for label, box in (
+        ("h1", heading_box),
+        (".view-selector", selector_box),
+        (".map-stage", stage_box),
+        ("#map-2d canvas", canvas_box),
+    ):
+        assert box is not None, f"Missing bounding box for {label}"
+        assert box["width"] > 0, f"Zero width for {label}"
+        assert box["height"] > 0, f"Zero height for {label}"
 
 
 @pytest.mark.parametrize(
     ("color_scheme", "expected_background"),
     [
-        ("light", "rgb(255, 255, 255)"),
-        ("dark", "rgb(36, 36, 36)"),
+        ("light", "rgb(248, 250, 252)"),
+        ("dark", "rgb(22, 25, 32)"),
     ],
 )
 def test_color_schemes(
@@ -373,7 +510,7 @@ def test_color_schemes(
     page.emulate_media(color_scheme=color_scheme)
 
     # Act
-    _load_map(page)
+    _load_page(page)
     background_color = page.evaluate(
         "() => getComputedStyle(document.documentElement).backgroundColor"
     )
@@ -383,9 +520,9 @@ def test_color_schemes(
 
 
 def test_basic_accessibility(page: Page) -> None:
-    """Test essential document metadata and landmark structure."""
+    """Test essential document metadata, landmarks, and tablist structure."""
     # Act
-    _load_map(page)
+    _load_page(page)
     icon_href = page.locator('link[rel="icon"]').get_attribute("href")
 
     # Assert
@@ -394,4 +531,7 @@ def test_basic_accessibility(page: Page) -> None:
     assert icon_href is not None
     assert icon_href.endswith("earth-globe.ico")
     expect(page.locator("h1")).to_have_count(1)
-    expect(page.locator("#map")).to_have_count(1)
+    expect(page.locator("main.map-stage")).to_have_count(1)
+    expect(page.locator('[role="tablist"]')).to_have_count(1)
+    expect(page.locator('[role="tab"]')).to_have_count(2)
+    expect(page.locator('[role="tabpanel"]')).to_have_count(2)
