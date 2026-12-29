@@ -142,12 +142,26 @@ travel-map/
 
 ## 🧪 Testing
 
-Currently, the project is focused on visual and manual testing. Planned improvements include:
+The project includes a Playwright + pytest integration test suite in `tests/test_website.py` covering page rendering, visited/unvisited country styling, tooltips, zoom controls, security headers/frame-busting, static assets, responsive viewports, color schemes, and basic accessibility.
 
-- [ ] Integration tests for map functionality
+```bash
+# Install test dependencies and Playwright browsers
+just tests::install
+just tests::playwright-install
+
+# Run tests against the live GitHub Pages deployment (default: chromium)
+just tests::run
+
+# Run tests against a local preview server or specific browser
+just tests::run http://localhost:4173/travel-map/ firefox
+```
+
+Planned improvements include:
+
+- [x] Integration tests for map functionality
 - [ ] Visual regression tests
-- [ ] Accessibility testing
-- [ ] Cross-browser compatibility tests
+- [x] Accessibility testing (basic structure and metadata)
+- [x] Cross-browser compatibility tests (Chromium, Firefox, WebKit in CI)
 
 **Want to help?** See our [Contributing Guidelines](docs/CONTRIBUTING.md) for testing contributions!
 
