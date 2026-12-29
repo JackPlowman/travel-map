@@ -33,13 +33,62 @@
     <meta http-equiv="Expires" content="0" />
   </head>
   <body>
-    <h1 style="text-align: center; margin-top: 2em">
-      Places I have travelled to
-    </h1>
-    <div
-      id="map"
-      style="width: 80vw; height: 80vh; margin: 0 auto; margin-top: 2em"
-    ></div>
+    <div class="page-shell">
+      <header class="page-header">
+        <div class="header-copy">
+          <h1>Places I have travelled to</h1>
+          <p id="travel-summary" class="subtitle"></p>
+        </div>
+        <div
+          class="view-selector"
+          role="tablist"
+          aria-label="Map view selector"
+        >
+          <button
+            id="btn-view-3d"
+            type="button"
+            class="view-btn is-active"
+            role="tab"
+            aria-selected="true"
+            aria-controls="map-3d"
+            data-view="3d"
+          >
+            3D Globe
+          </button>
+          <button
+            id="btn-view-2d"
+            type="button"
+            class="view-btn"
+            role="tab"
+            aria-selected="false"
+            aria-controls="map-2d"
+            data-view="2d"
+          >
+            2D Map
+          </button>
+        </div>
+      </header>
+
+      <main class="map-stage">
+        <div
+          id="map-3d"
+          class="map-panel"
+          role="tabpanel"
+          aria-labelledby="btn-view-3d"
+        ></div>
+        <div
+          id="map-2d"
+          class="map-panel is-hidden"
+          role="tabpanel"
+          aria-labelledby="btn-view-2d"
+        ></div>
+      </main>
+
+      <p id="map-hint" class="map-hint">
+        Drag to rotate &middot; Scroll to zoom &middot; Hover for details
+      </p>
+    </div>
+
     <script type="module" src="/src/security.js"></script>
     <script type="module" src="/src/travel-map.js"></script>
   </body>

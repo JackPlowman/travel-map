@@ -33,11 +33,11 @@ Travel Map is an interactive web application that visualises my global travel ex
 
 ## ✨ Features
 
-- **Interactive World Map**: Powered by jsVectorMap for smooth, responsive interactions
-- **Country Highlighting**: Visually distinct marking of visited countries
-- **Multi-Continental Coverage**: Tracks travel across North America, Europe, Asia, and Oceania
-- **Responsive Design**: Optimized for desktop and mobile viewing
-- **Lightweight**: Minimal dependencies for fast loading times
+- **3D Interactive Globe**: Powered by Globe.gl (Three.js) with extruded country polygons and travel arcs
+- **2D Interactive World Map**: Powered by Apache ECharts with smooth zoom/pan, tooltips, and a light/dark legend
+- **View Selector**: Switch instantly between **3D Globe** and **2D Map** (supports `?view=2d` / `?view=3d`)
+- **Self-Hosted Map Data**: Uses Natural Earth TopoJSON (`world-atlas`) with zero external API keys or tile servers
+- **Responsive Design**: Optimized for desktop and mobile viewing with system light/dark theme support
 
 ## 🚀 Quick Start
 
@@ -102,17 +102,17 @@ npm run preview  # Preview the production build locally
 
 ### Adding New Countries
 
-To add countries you've visited, edit the `places` array in `src/travel-map.js`:
+To add countries you've visited, edit the `places` array in `website/src/travel-data.js`:
 
 ```javascript
-const places = [
+export const places = [
   "US", // United States
   "FR", // France
-  // Add new ISO 3166-2 country codes here
+  // Add new ISO 3166-1 alpha-2 country codes here
 ];
 ```
 
-_Find country codes at: [ISO 3166-2 Wikipedia](https://en.wikipedia.org/wiki/ISO_3166-2)_
+_Find country codes at: [ISO 3166-1 alpha-2 Wikipedia](https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2)_
 
 ### Development Workflow
 
@@ -128,7 +128,10 @@ _Find country codes at: [ISO 3166-2 Wikipedia](https://en.wikipedia.org/wiki/ISO
 travel-map/
 ├── website/                 # Main application directory
 │   ├── src/
-│   │   ├── travel-map.js   # Main JavaScript file
+│   │   ├── travel-map.js   # Entry point and 3D/2D view selector
+│   │   ├── travel-data.js  # Visited countries, coordinates, and TopoJSON loader
+│   │   ├── globe-view.js   # 3D Globe view (Globe.gl)
+│   │   ├── echarts-view.js # 2D Map view (Apache ECharts)
 │   │   └── style.css       # Application styles
 │   ├── public/
 │   │   └── earth-globe.ico # Favicon
@@ -142,7 +145,7 @@ travel-map/
 
 ## 🧪 Testing
 
-The project includes a Playwright + pytest integration test suite in `tests/test_website.py` covering page rendering, visited/unvisited country styling, tooltips, zoom controls, security headers/frame-busting, static assets, responsive viewports, color schemes, and basic accessibility.
+The project includes a Playwright + pytest integration test suite in `tests/test_website.py` covering page rendering, 3D/2D view switching, visited/unvisited country highlighting, tooltips, zoom interactions, security headers/frame-busting, static assets, responsive viewports, color schemes, and basic accessibility.
 
 ```bash
 # Install test dependencies and Playwright browsers
