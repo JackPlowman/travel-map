@@ -389,9 +389,19 @@ def test_security_meta_tags_present(page: Page) -> None:
 
 def test_clickjacking_protection_blocks_embedding(page: Page) -> None:
     """Test that framing is blocked by HTTP headers or security.js frame-busting."""
-    # Arrange
+    # Check HTTP response headers directly to avoid Firefox deadlocks when
+    # inspecting responses/DOM of blocked iframes.
+    response = page.request.get(BASE_URL)
+    headers = {key.lower(): value for key, value in response.headers.items()}
+    x_frame_options = headers.get("x-frame-options", "").lower()
+    csp_header = headers.get("content-security-policy", "").lower()
+    blocked_by_headers = (
+        "deny" in x_frame_options
+        or "sameorigin" in x_frame_options
+        or "frame-ancestors 'none'" in csp_header
+    )
+
     wrapper_url = urljoin(BASE_URL, "__frame_test__.html")
-    embedded_headers: dict[str, str] = {}
 
     def handle_wrapper(route: Route) -> None:
         html = (
@@ -401,32 +411,23 @@ def test_clickjacking_protection_blocks_embedding(page: Page) -> None:
         )
         route.fulfill(status=200, content_type="text/html", body=html)
 
-    def on_response(response: Response) -> None:
-        if response.url.rstrip("/") == BASE_URL.rstrip("/"):
-            embedded_headers.update(
-                {key.lower(): value for key, value in response.headers.items()}
-            )
-
     page.route(wrapper_url, handle_wrapper)
-    page.on("response", on_response)
 
-    # Act
-    page.goto(wrapper_url, wait_until="load")
-
-    x_frame_options = embedded_headers.get("x-frame-options", "").lower()
-    csp_header = embedded_headers.get("content-security-policy", "").lower()
-    blocked_by_headers = (
-        "deny" in x_frame_options
-        or "sameorigin" in x_frame_options
-        or "frame-ancestors 'none'" in csp_header
-    )
-
-    # Assert
     if blocked_by_headers:
-        child_frames = [frame for frame in page.frames if frame != page.main_frame]
-        for frame in child_frames:
-            assert frame.locator(".map-stage canvas").count() == 0
+        page.goto(wrapper_url, wait_until="domcontentloaded")
+        page.wait_for_timeout(500)
+        loaded_frames = [
+            frame
+            for frame in page.frames
+            if frame != page.main_frame
+            and frame.url.rstrip("/") == BASE_URL.rstrip("/")
+        ]
+        assert loaded_frames == [], (
+            "Expected iframe to be blocked by headers, "
+            f"but loaded: {[frame.url for frame in loaded_frames]}"
+        )
     else:
+        page.goto(wrapper_url, wait_until="commit")
         page.wait_for_url(
             lambda url: url.rstrip("/") == BASE_URL.rstrip("/"),
             timeout=5000,
