@@ -161,6 +161,42 @@ jobs:
       - name: Check Python Code Types (ty) Checks
         run: just tests::ty-check
 
+  run-integration-tests:
+    name: Run Integration Tests (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Website Dependencies
+        uses: ./.github/actions/setup-website-dependencies
+      - name: Build Website
+        run: just website::build
+      - name: Setup Test Dependencies
+        uses: ./.github/actions/setup-test-dependencies
+        with:
+          setup-browsers: "true"
+      - name: Run Integration Tests
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          npm --prefix website run preview -- --port 4173 --strictPort &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl -sf http://localhost:4173/travel-map/ > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          just tests::run http://localhost:4173/travel-map/ "$BROWSER"
+
   zap-scan:
     name: ZAP Scan
     runs-on: ubuntu-latest

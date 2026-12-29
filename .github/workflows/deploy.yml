@@ -57,3 +57,26 @@ jobs:
         uses: filiph/linkcheck@f2c15a0be0d9c83def5df3edcc0f2d6582845f2d # 3.0.0
         with:
           arguments: https://jackplowman.github.io/travel-map
+
+  integration-tests:
+    name: Integration Tests (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    needs: deploy
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Test Dependencies
+        uses: ./.github/actions/setup-test-dependencies
+        with:
+          setup-browsers: "true"
+      - name: Run Integration Tests
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: just tests::run-ci "$BROWSER"

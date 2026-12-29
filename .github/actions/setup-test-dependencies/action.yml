@@ -16,10 +16,10 @@ runs:
       uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
       with:
         working-directory: tests
+    - name: Install Python Dependencies
+      shell: bash
+      run: just tests::install
     - name: Install Playwright Dependencies
       if: ${{ inputs.setup-browsers == 'true' }}
       shell: bash
       run: just tests::playwright-install
-    - name: Install Python Dependencies
-      shell: bash
-      run: just tests::install
