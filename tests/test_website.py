@@ -416,16 +416,11 @@ def test_clickjacking_protection_blocks_embedding(page: Page) -> None:
     if blocked_by_headers:
         page.goto(wrapper_url, wait_until="domcontentloaded")
         page.wait_for_timeout(500)
-        loaded_frames = [
-            frame
-            for frame in page.frames
-            if frame != page.main_frame
-            and frame.url.rstrip("/") == BASE_URL.rstrip("/")
-        ]
-        assert loaded_frames == [], (
-            "Expected iframe to be blocked by headers, "
-            f"but loaded: {[frame.url for frame in loaded_frames]}"
-        )
+        # Skip empty blocked frames (e.g. Firefox) so Playwright does not
+        # deadlock querying their DOM; WebKit keeps the attempted frame URL.
+        for frame in page.frames:
+            if frame != page.main_frame and frame.url:
+                assert frame.locator(".map-stage canvas").count() == 0
     else:
         page.goto(wrapper_url, wait_until="commit")
         page.wait_for_url(
