@@ -1,5 +1,65 @@
 import { feature } from "topojson-client"
-import worldAtlas from "world-atlas/countries-50m.json"
+import worldAtlas from "world-atlas/countries-110m.json"
+
+// Exact Natural Earth 50m polygons for visited countries omitted from 110m,
+// avoiding the ~10x vertex overhead of bundling the full 50m world dataset.
+const SUPPLEMENTAL_FEATURES = [
+  {
+    type: "Feature",
+    id: "470",
+    properties: { name: "Malta" },
+    geometry: {
+      type: "MultiPolygon",
+      coordinates: [
+        [
+          [
+            [14.567545675456756, 35.85257038211009],
+            [14.531545315453172, 35.819586316488184],
+            [14.437944379443792, 35.82132231994197],
+            [14.351543515435168, 35.87166642010172],
+            [14.351543515435168, 35.97756263078257],
+            [14.448744487444884, 35.956730589337155],
+            [14.538745387453872, 35.88555444773199],
+            [14.567545675456756, 35.85257038211009],
+          ],
+        ],
+        [
+          [
+            [14.311943119431191, 36.02790673094232],
+            [14.254342543425452, 36.01228269985826],
+            [14.19314193141932, 36.04179475857261],
+            [14.178741787417891, 36.06089079656424],
+            [14.261542615426151, 36.076514827648296],
+            [14.304743047430492, 36.06262680001802],
+            [14.31914319143192, 36.03658674821125],
+            [14.311943119431191, 36.02790673094232],
+          ],
+        ],
+      ],
+    },
+  },
+  {
+    type: "Feature",
+    id: "702",
+    properties: { name: "Singapore" },
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        [
+          [103.97083970839708, 1.3321417036045489],
+          [103.81963819638196, 1.2661735723607421],
+          [103.65043650436508, 1.3251976897894053],
+          [103.70443704437048, 1.4241498866551296],
+          [103.81963819638196, 1.446717931554332],
+          [103.90963909639095, 1.4154698693862002],
+          [103.96003960039599, 1.3929018244870122],
+          [103.99603996039963, 1.3651257692264522],
+          [103.97083970839708, 1.3321417036045489],
+        ],
+      ],
+    },
+  },
+]
 
 // Codes - https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2
 export const places = [
@@ -381,9 +441,16 @@ export function getTravelMapData() {
   )
 
   const geo = feature(worldAtlas, worldAtlas.objects.countries)
+  const existingIds = new Set(
+    geo.features.map((item) => String(item.id ?? "").padStart(3, "0"))
+  )
+  const rawFeatures = [
+    ...geo.features,
+    ...SUPPLEMENTAL_FEATURES.filter((item) => !existingIds.has(item.id)),
+  ]
   const seenNames = new Set()
 
-  const globeFeatures = geo.features.map((item, index) => {
+  const globeFeatures = rawFeatures.map((item, index) => {
     const numericId = String(item.id ?? "").padStart(3, "0")
     const isoA2 = NUMERIC_TO_ISO_A2[numericId] ?? null
 

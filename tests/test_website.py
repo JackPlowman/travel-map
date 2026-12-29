@@ -14,7 +14,7 @@ PROJECT_URL = environ["PROJECT_URL"]
 BASE_URL = PROJECT_URL if PROJECT_URL.endswith("/") else f"{PROJECT_URL}/"
 
 # Visited countries from website/src/travel-data.js; all 14 exist as polygons
-# in world-atlas/countries-50m.json.
+# via world-atlas/countries-110m.json plus supplemental Malta & Singapore shapes.
 VISITED_COUNTRY_NAMES = (
     "United States of America",
     "Cyprus",
@@ -55,7 +55,7 @@ EXPECTED_SECURITY_META_EXACT = {
 
 def _load_page(page: Page, query: str = "") -> None:
     """Navigate to BASE_URL with optional query string and wait for map stage."""
-    page.goto(f"{BASE_URL}{query}", wait_until="networkidle")
+    page.goto(f"{BASE_URL}{query}", wait_until="load")
     expect(page.locator(".map-stage")).to_be_visible()
 
 
@@ -129,7 +129,7 @@ def _get_2d_zoom(page: Page) -> float:
 def test_website_title(page: Page) -> None:
     """Test that the website title is 'Travel Map'."""
     # Act
-    page.goto(PROJECT_URL)
+    page.goto(PROJECT_URL, wait_until="domcontentloaded")
     # Assert
     assert page.title() == "Travel Map"
 
@@ -137,7 +137,7 @@ def test_website_title(page: Page) -> None:
 def test_page_heading(page: Page) -> None:
     """Test that the page renders a single main heading and visited summary."""
     # Act
-    _load_page(page)
+    _load_2d_map(page)
     heading = page.locator("h1")
     summary = page.locator("#travel-summary")
 
@@ -174,6 +174,7 @@ def test_no_page_or_network_errors(page: Page) -> None:
 
     # Act - load default 3D view, switch to 2D, and switch back to 3D
     _load_page(page)
+    expect(page.locator("#map-3d canvas, #map-3d .map-fallback").first).to_be_visible()
     page.locator("#btn-view-2d").click()
     expect(page.locator("#map-2d canvas")).to_be_visible()
     page.locator("#btn-view-3d").click()
@@ -364,7 +365,7 @@ def test_2d_map_zoom_interaction(page: Page) -> None:
 def test_security_meta_tags_present(page: Page) -> None:
     """Test that expected security meta tags are configured on the page."""
     # Act
-    page.goto(PROJECT_URL)
+    page.goto(PROJECT_URL, wait_until="domcontentloaded")
 
     # Assert exact meta values
     for http_equiv, expected_content in EXPECTED_SECURITY_META_EXACT.items():
@@ -471,15 +472,11 @@ def test_responsive_viewports(page: Page, width: int, height: int) -> None:
     page.set_viewport_size({"width": width, "height": height})
 
     # Act
-    _load_page(page)
+    _load_2d_map(page)
     heading_box = page.locator("h1").bounding_box()
     selector_box = page.locator(".view-selector").bounding_box()
     stage_box = page.locator(".map-stage").bounding_box()
-
-    page.locator("#btn-view-2d").click()
-    canvas_2d = page.locator("#map-2d canvas")
-    expect(canvas_2d).to_be_visible()
-    canvas_box = canvas_2d.bounding_box()
+    canvas_box = page.locator("#map-2d canvas").bounding_box()
 
     # Assert
     for label, box in (
@@ -510,7 +507,7 @@ def test_color_schemes(
     page.emulate_media(color_scheme=color_scheme)
 
     # Act
-    _load_page(page)
+    _load_2d_map(page)
     background_color = page.evaluate(
         "() => getComputedStyle(document.documentElement).backgroundColor"
     )
@@ -522,7 +519,7 @@ def test_color_schemes(
 def test_basic_accessibility(page: Page) -> None:
     """Test essential document metadata, landmarks, and tablist structure."""
     # Act
-    _load_page(page)
+    _load_2d_map(page)
     icon_href = page.locator('link[rel="icon"]').get_attribute("href")
 
     # Assert
